@@ -302,11 +302,15 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 status, ctype, body = handle(method, query, self.headers, self.rfile.read(length))
         data = (body if isinstance(body, str) else json.dumps(body)).encode() + b"\n"
-        self.send_response(status)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            # GitHub stops waiting after 10 s; a slow sweep has still done its work
+            self.log_message("client gone before the response: %s", data[:300].decode(errors="replace"))
 
     def do_GET(self) -> None:
         self._serve("GET")
