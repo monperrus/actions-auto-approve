@@ -184,3 +184,13 @@ def test_installation_sweeps_the_installed_repositories(monkeypatch: pytest.Monk
     sig = "sha256=" + hmac.new(b"s", body, hashlib.sha256).hexdigest()
     status, result = aaa.handle_webhook({"webhook_secret": "s", "id": 1, "pem": "x"}, "installation", sig, body, gh)
     assert status == 200 and result["sweeps"][0]["approved"] == [1]
+
+
+def test_comment_links_to_the_endpoint_and_browsers_get_a_page() -> None:
+    gh = FakeGitHub(["crawler-user-agents.json"], [run(1, "a")], [pull(7, "a")],
+                    {"a": files("crawler-user-agents.json")})
+    aaa.sweep(REPO, "tok", gh)
+    assert f"]({aaa.ENDPOINT})" in gh.comments[0]["body"]
+    status, ctype, body = aaa.handle("GET", "", {"Accept": "text/html,*/*"}, b"", lambda: None, lambda c: None)
+    assert (status, ctype) == (200, "text/html") and aaa.HOMEPAGE in body
+    assert aaa.handle("GET", "", {}, b"", lambda: None, lambda c: None)[1] == "application/json"

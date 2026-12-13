@@ -41,6 +41,7 @@ The Dokku app `autoapprove` on rootmab, served at `https://autoapprove.gakoy.com
 `actions_auto_approve.py` as an HTTP server on `$PORT`.
 
     GET  /           {"configured": true, "app": "<slug>", ...}
+    GET  /           (Accept: text/html) a page explaining the app; the PR comment links here
     GET  /?setup     starts the App manifest flow (until an app is configured)
     GET  /?code=..   manifest callback; stores the credentials
     POST /           webhook (X-Hub-Signature-256 verified)

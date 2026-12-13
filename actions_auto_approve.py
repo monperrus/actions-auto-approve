@@ -129,7 +129,7 @@ def comment_once(repo: str, number: int, globs: list[str], token: str, api: Api 
         return False
     allowed = ", ".join(f"`{g}`" for g in globs)
     body = (
-        f"🤖 CI for this pull request was approved automatically by [actions-auto-approve]({HOMEPAGE}): "
+        f"🤖 CI for this pull request was approved automatically by [actions-auto-approve]({ENDPOINT}): "
         f"every file it changes matches this repository's allowlist ({allowed}).\n\n{MARKER}"
     )
     api("POST", f"/repos/{repo}/issues/{number}/comments", token, {"body": body})
@@ -283,9 +283,30 @@ def handle(
         save(new)
         install = html.escape(new["html_url"] + "/installations/new")
         return 200, "text/html", f'<p>Created. <a href="{install}">Install it on your repositories</a>.</p>'
+    if "text/html" in (headers.get("Accept") or ""):  # a browser, e.g. following the link in a PR comment
+        return 200, "text/html", landing_page()
     if config is None:
         return 200, "application/json", {"configured": False, "setup": ENDPOINT + "?setup"}
     return 200, "application/json", {"configured": True, "app": config["slug"], "html_url": config["html_url"]}
+
+
+def landing_page() -> str:
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>actions-auto-approve</title>
+<style>body{{font:16px/1.5 system-ui,sans-serif;max-width:40em;margin:3em auto;padding:0 1em;color:#222}}
+code{{background:#f3f3f3;padding:0 .2em}}</style></head><body>
+<h1>actions-auto-approve</h1>
+<p>A GitHub App that clicks <em>Approve and run</em> for you, only when it is safe.</p>
+<p>GitHub holds back the workflow runs of fork pull requests from first-time contributors until a maintainer
+approves them. This app approves a waiting run when <strong>every file the pull request changes matches the
+repository's allowlist</strong>, and says so once in a comment. Any other pull request (code, workflows,
+anything outside the allowlist) still waits for a human.</p>
+<p>A repository opts in with <code>{CONFIG_PATH}</code> on its default branch, for example
+<code>{{"paths": ["data.json"]}}</code>. The file is always read from the default branch, so a pull request
+cannot widen it.</p>
+<p>Source, documentation and license (MIT): <a href="{HOMEPAGE}">{HOMEPAGE}</a></p>
+</body></html>"""
 
 
 class Handler(BaseHTTPRequestHandler):
