@@ -1,0 +1,24 @@
+[project]
+name = "actions-auto-approve"
+version = "0.1.0"
+description = "GitHub App webhook that approves fork pull request workflow runs touching only allowlisted files"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = ["PyJWT[crypto]>=2.8", "keyring"]
+
+[dependency-groups]
+dev = ["pytest", "pytest-cov", "mypy", "ruff"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["actions_auto_approve.py"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
