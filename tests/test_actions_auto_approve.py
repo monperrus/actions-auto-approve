@@ -146,3 +146,30 @@ def test_app_jwt_is_signed_with_the_app_key() -> None:
     token = aaa.app_jwt(42, pem, now=1_000_000)
     claims = jwt.decode(token, key.public_key(), algorithms=["RS256"], options={"verify_exp": False})
     assert claims["iss"] == "42" and claims["exp"] - claims["iat"] == 600
+
+
+def test_handle_routes_requests_through_setup_and_status() -> None:
+    store: dict[str, Any] = {}
+
+    def api(method: str, path: str, token: str | None = None, body: Any = None) -> tuple[int, Any]:
+        assert path == "/app-manifests/c0de/conversions"
+        return 201, {"owner": {"login": aaa.OWNER}, "id": 1, "slug": "aaa", "html_url": "https://github.com/apps/aaa",
+                     "pem": "p", "webhook_secret": "w"}
+
+    def load() -> dict[str, Any] | None:
+        return store.get("c")
+
+    def save(c: dict[str, Any]) -> None:
+        store["c"] = c
+
+    def call(method: str, query: str = "", headers: dict[str, str] | None = None) -> aaa.Response:
+        return aaa.handle(method, query, headers or {}, b"{}", load, save, api)
+
+    assert call("GET")[2]["configured"] is False
+    assert call("POST")[0] == 503
+    assert "settings/apps/new" in call("GET", "setup")[2]
+    assert call("GET", "code=c0de")[0] == 200 and store["c"]["webhook_secret"] == "w"
+    assert call("GET")[2] == {"configured": True, "app": "aaa", "html_url": "https://github.com/apps/aaa"}
+    assert call("GET", "setup")[0] == 409 and call("GET", "code=c0de")[0] == 409  # first writer wins
+    assert call("POST", headers={"X-GitHub-Event": "ping", "X-Hub-Signature-256": "sha256=0"})[0] == 401
+    assert call("PUT")[0] == 405

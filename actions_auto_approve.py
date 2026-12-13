@@ -1,12 +1,13 @@
 #!/usr/bin/python3
 """GitHub App webhook that approves fork pull request workflow runs touching only allowlisted files.
 
-Deployed as one CGI script at https://api.monperrus.com/actions-auto-approve (see README.md).
+An HTTP server (``python actions_auto_approve.py``, port ``$PORT``, default 5000), deployed as the
+Dokku app ``autoapprove`` at https://autoapprove.gakoy.com (see README.md).
 
-- ``GET``            JSON status: whether the app is configured.
-- ``GET ?setup``     starts GitHub's App manifest flow (only while nothing is configured).
-- ``GET ?code=...``  manifest flow callback: stores the app's credentials in the keyring.
-- ``POST``           webhook deliveries (HMAC-SHA256 verified).
+- ``GET /``            JSON status: whether the app is configured.
+- ``GET /?setup``      starts GitHub's App manifest flow (only while nothing is configured).
+- ``GET /?code=...``   manifest flow callback: stores the app's credentials in the keyring.
+- ``POST /``           webhook deliveries (HMAC-SHA256 verified).
 
 The allowlist is ``.github/actions-auto-approve.json`` on the repository's default branch,
 ``{"paths": ["glob", ...]}``. Without it, nothing is approved in that repository.
@@ -21,16 +22,16 @@ import hmac
 import html
 import json
 import os
-import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 API = "https://api.github.com"
-ENDPOINT = "https://api.monperrus.com/actions-auto-approve"
+ENDPOINT = "https://autoapprove.gakoy.com/"
 HOMEPAGE = "https://github.com/monperrus/actions-auto-approve"
 OWNER = "monperrus"  # only an app owned by this account can be configured
 CONFIG_PATH = ".github/actions-auto-approve.json"
@@ -224,8 +225,7 @@ def convert(code: str, api: Api = github) -> dict[str, Any]:
 
 
 def _keyring() -> Any:
-    os.environ.setdefault("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/dbus-www-data.socket")
-    import keyring
+    import keyring  # Secret Service over D-Bus: $DBUS_SESSION_BUS_ADDRESS must point at the bus
 
     return keyring
 
@@ -239,41 +239,80 @@ def save_config(config: dict[str, Any]) -> None:
     _keyring().set_password(KEYRING_SERVICE, KEYRING_NAME, json.dumps(config))
 
 
-def respond(status: int, body: Any, content_type: str = "application/json") -> None:
-    text = body if isinstance(body, str) else json.dumps(body)
-    sys.stdout.write(f"Status: {status}\r\nContent-Type: {content_type}\r\n\r\n{text}\n")
+Response = tuple[int, str, Any]  # status, content type, body (str, or JSON-serializable)
 
 
-def cgi_main() -> None:
-    method = os.environ.get("REQUEST_METHOD", "GET")
-    query = urllib.parse.parse_qs(os.environ.get("QUERY_STRING", ""), keep_blank_values=True)
-    config = load_config()
+def handle(
+    method: str,
+    query: str,
+    headers: Any,
+    body: bytes,
+    load: Callable[[], dict[str, Any] | None] = load_config,
+    save: Callable[[dict[str, Any]], None] = save_config,
+    api: Api = github,
+) -> Response:
+    """One HTTP request, transport-free: `headers` is any mapping with .get()."""
+    params = urllib.parse.parse_qs(query, keep_blank_values=True)
+    config = load()
     if method == "POST":
         if config is None:
-            return respond(503, {"error": "not configured"})
-        body = sys.stdin.buffer.read(int(os.environ.get("CONTENT_LENGTH") or 0))
-        event = os.environ.get("HTTP_X_GITHUB_EVENT", "")
+            return 503, "application/json", {"error": "not configured"}
         try:
-            status, result = handle_webhook(config, event, os.environ.get("HTTP_X_HUB_SIGNATURE_256"), body)
+            status, result = handle_webhook(
+                config, headers.get("X-GitHub-Event", ""), headers.get("X-Hub-Signature-256"), body, api
+            )
         except GitHubError as e:
             status, result = 502, {"error": str(e)}
-        return respond(status, result)
-    if "setup" in query or "code" in query:
+        return status, "application/json", result
+    if method != "GET":
+        return 405, "application/json", {"error": "method not allowed"}
+    if "setup" in params or "code" in params:
         if config is not None:
-            return respond(409, {"error": "already configured", "app": config["slug"]})
-        if "setup" in query:
-            return respond(200, setup_page(), "text/html")
+            return 409, "application/json", {"error": "already configured", "app": config["slug"]}
+        if "setup" in params:
+            return 200, "text/html", setup_page()
         try:
-            new = convert(query["code"][0])
+            new = convert(params["code"][0], api)
         except (ValueError, PermissionError, GitHubError) as e:
-            return respond(403, {"error": str(e)})
-        save_config(new)
+            return 403, "application/json", {"error": str(e)}
+        save(new)
         install = html.escape(new["html_url"] + "/installations/new")
-        return respond(200, f'<p>Created. <a href="{install}">Install it on your repositories</a>.</p>', "text/html")
+        return 200, "text/html", f'<p>Created. <a href="{install}">Install it on your repositories</a>.</p>'
     if config is None:
-        return respond(200, {"configured": False, "setup": ENDPOINT + "?setup"})
-    return respond(200, {"configured": True, "app": config["slug"], "html_url": config["html_url"]})
+        return 200, "application/json", {"configured": False, "setup": ENDPOINT + "?setup"}
+    return 200, "application/json", {"configured": True, "app": config["slug"], "html_url": config["html_url"]}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "actions-auto-approve"
+
+    def _serve(self, method: str) -> None:
+        path, _, query = self.path.partition("?")
+        if path != "/":
+            status, ctype, body = 404, "application/json", {"error": "not found"}
+        else:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 25 * 1024 * 1024:  # GitHub caps payloads at 25 MB
+                status, ctype, body = 413, "application/json", {"error": "too large"}
+            else:
+                status, ctype, body = handle(method, query, self.headers, self.rfile.read(length))
+        data = (body if isinstance(body, str) else json.dumps(body)).encode() + b"\n"
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self) -> None:
+        self._serve("GET")
+
+    def do_POST(self) -> None:
+        self._serve("POST")
+
+
+def serve(port: int) -> None:
+    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
 
 
 if __name__ == "__main__":
-    cgi_main()
+    serve(int(os.environ.get("PORT", "5000")))

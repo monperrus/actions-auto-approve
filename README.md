@@ -36,29 +36,23 @@ approved on the next delivery.
 
 ## Deployment
 
-One CGI script, `actions_auto_approve.py`, served at `https://api.monperrus.com/actions-auto-approve`
-(rootmab; deployed with `POST /deploy`, see monperrus.net-api's README). It needs PyJWT with
-cryptography and keyring, both on the server.
+The Dokku app `autoapprove` on rootmab, served at `https://autoapprove.gakoy.com/` (Dockerfile;
+`git push dokku main` with remote `dokku@rootmab:autoapprove`). The container runs
+`actions_auto_approve.py` as an HTTP server on `$PORT`.
 
-    GET  /actions-auto-approve          {"configured": true, "app": "<slug>", ...}
-    GET  /actions-auto-approve?setup    starts the App manifest flow (until an app is configured)
-    GET  /actions-auto-approve?code=..  manifest callback; stores the credentials
-    POST /actions-auto-approve          webhook (X-Hub-Signature-256 verified)
+    GET  /           {"configured": true, "app": "<slug>", ...}
+    GET  /?setup     starts the App manifest flow (until an app is configured)
+    GET  /?code=..   manifest callback; stores the credentials
+    POST /           webhook (X-Hub-Signature-256 verified)
 
-The app is created by GitHub's manifest flow, sent by the endpoint itself: open `?setup` in a
+The app is created by GitHub's manifest flow, sent by the server itself: open `/?setup` in a
 browser logged in as `monperrus`, confirm on GitHub, and GitHub redirects back with a one-time code
-that the endpoint exchanges for the app id, private key and webhook secret. These go straight into
-www-data's keyring (service `login2`, name `actions-auto-approve`) and never leave the server. The
+that the server exchanges for the app id, private key and webhook secret. These go straight into
+rootmab's www-data Secret Service (service `login2`, name `actions-auto-approve`), reached through
+the host socket `/tmp/dbus-www-data.socket` mounted at `/run/dbus-www-data.socket`; the container
+runs as uid 33 (www-data) because that bus accepts only that uid. They never leave the server. The
 callback refuses an app owned by any other account, and does nothing once an app is configured.
 To start over, delete that keyring entry.
-
-Deploy or redeploy:
-
-```bash
-PASS=$(keyring get monperrus.net martin)
-jq -n --rawfile c actions_auto_approve.py '{name: "actions-auto-approve", content: $c, overwrite: true}' |
-  curl -s --digest -u "martin:$PASS" -H 'Content-Type: application/json' --data @- https://api.monperrus.com/deploy
-```
 
 ## Development
 
