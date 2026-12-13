@@ -27,7 +27,7 @@ the app does nothing in that repository.
 
 ## How it works
 
-On each `pull_request` or `workflow_run` webhook, the app lists the repository's runs with status
+On each `pull_request` or `workflow_run` webhook, and when it is installed on a repository, the app lists the repository's runs with status
 `action_required`, finds each run's open pull request by head repository and head sha (fork runs
 carry an empty `pull_requests`), lists the files that head changes against the PR's base with the
 compare API, and approves the run if all of them, including the old names of renamed files, are

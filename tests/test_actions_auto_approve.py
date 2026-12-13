@@ -173,3 +173,14 @@ def test_handle_routes_requests_through_setup_and_status() -> None:
     assert call("GET", "setup")[0] == 409 and call("GET", "code=c0de")[0] == 409  # first writer wins
     assert call("POST", headers={"X-GitHub-Event": "ping", "X-Hub-Signature-256": "sha256=0"})[0] == 401
     assert call("PUT")[0] == 405
+
+
+def test_installation_sweeps_the_installed_repositories(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(aaa, "app_jwt", lambda app_id, pem: "jwt")
+    gh = FakeGitHub(["crawler-user-agents.json"], [run(1, "a")], [pull(7, "a")],
+                    {"a": files("crawler-user-agents.json")})
+    body = json.dumps({"action": "created", "installation": {"id": 5},
+                       "repositories": [{"full_name": REPO}]}).encode()
+    sig = "sha256=" + hmac.new(b"s", body, hashlib.sha256).hexdigest()
+    status, result = aaa.handle_webhook({"webhook_secret": "s", "id": 1, "pem": "x"}, "installation", sig, body, gh)
+    assert status == 200 and result["sweeps"][0]["approved"] == [1]

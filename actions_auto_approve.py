@@ -186,6 +186,11 @@ def handle_webhook(
     payload = json.loads(body)
     if event == "ping":
         return 200, {"pong": True}
+    if event in ("installation", "installation_repositories") and payload.get("action") in ("created", "added"):
+        # sweep right away, instead of leaving runs that already wait until the next PR event
+        repos = [r["full_name"] for r in payload.get("repositories") or payload.get("repositories_added") or []]
+        token = installation_token(config, payload["installation"]["id"], api)
+        return 200, {"sweeps": [sweep(repo, token, api) for repo in repos]}
     if event not in ("pull_request", "workflow_run") or "repository" not in payload:
         return 200, {"ignored": event}
     token = installation_token(config, payload["installation"]["id"], api)
